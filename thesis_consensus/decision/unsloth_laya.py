@@ -38,7 +38,7 @@ class UnslothLayaJudge(BaseDecisionJudge):
         default_threshold: float = DEFAULT_RELEVANCE_THRESHOLD,
         timeout_seconds: float = DEFAULT_TIMEOUT_SECONDS,
     ) -> None:
-        raw_url = base_url if base_url is not None else os.getenv("UNSLOTH_API_URL")
+        raw_url = base_url if base_url is not None else (os.getenv("UNSLOTH_API_URL") or os.getenv("UNSLOTH_URL"))
         self._base_url: str = raw_url if raw_url else UNSLOTH_DEFAULT_URL
         self._api_key: str = api_key if api_key is not None else (os.getenv("UNSLOTH_API_KEY") or "")
         self._model_name: str = model_name
@@ -111,15 +111,15 @@ class UnslothLayaJudge(BaseDecisionJudge):
                 "type": "choice",
                 "instructions": "Which category best classifies the empirical or theoretical value of this research?",
                 "criteria": {
-                    "case_study": "Real-world university help desk or higher education implementation case study",
-                    "survey_or_data": "Quantitative survey, ticket volume metrics, or bottleneck analysis",
-                    "theoretical": "Conceptual framework, ITIL/ITSM best practices, or literature review",
-                    "irrelevant": "Not relevant, unrelated field, or out of scope",
+                    "case_study": "Real-world implementation, experimental deployment, prototype, or applied case study directly related to the research question",
+                    "survey_or_data": "Quantitative evaluation, benchmarks, empirical dataset analysis, metrics, or systematic survey",
+                    "theoretical": "Conceptual framework, formal architecture, algorithmic methodology, standard, or literature review",
+                    "irrelevant": "Not relevant, unrelated field, or out of scope for the research question",
                 },
             },
             "rigor_score": {
                 "type": "score",
-                "instructions": "How strong and valuable is this paper to be cited as a theoretical foundation in an undergraduate thesis?",
+                "instructions": "How strong and valuable is this paper for an academic or technical literature review?",
                 "criteria": [
                     "insufficient substance or off topic",
                     "acceptable contextual background",

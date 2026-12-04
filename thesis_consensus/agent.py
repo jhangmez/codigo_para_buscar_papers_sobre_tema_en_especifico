@@ -22,12 +22,16 @@ from thesis_consensus.constants import (
     DEFAULT_MIN_PUBLICATION_YEAR,
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_LANGUAGE,
+    DEFAULT_OUTPUT_DIR,
+    STOPWORDS_EN,
+    STOPWORDS_ES,
 )
+from thesis_consensus.exporter import ThesisExporter
 
 
 class ThesisConsensusAgent:
     """
-    Agente que orquesta el flujo completo de fundamentación teórica:
+    Agente que orquesta el flujo completo de investigación bibliográfica:
     Búsqueda indexada -> Extracción de texto extendido -> Evaluación por Modelo de Decisión -> Formateo APA 7 y Extracción de Evidencias.
     """
 
@@ -36,18 +40,29 @@ class ThesisConsensusAgent:
         provider: Optional[BaseAcademicProvider] = None,
         decision_judge: Optional[BaseDecisionJudge] = None,
         language: str = DEFAULT_LANGUAGE,
+        project_name: Optional[str] = None,
     ) -> None:
         self._provider: BaseAcademicProvider = provider or CompositeAcademicProvider()
         self._decision_judge: BaseDecisionJudge = decision_judge or create_decision_judge()
         self._language: Literal["es", "en"] = "es" if language == "es" else "en"
         self._content_extractor = SafeContentExtractor()
+        self._project_name: Optional[str] = (
+            ThesisExporter.sanitize_project_name(project_name) if project_name else None
+        )
 
     @property
     def current_decision_engine(self) -> str:
         return self._decision_judge.engine_name
 
+    @property
+    def project_name(self) -> Optional[str]:
+        return self._project_name
+
     @staticmethod
-    def _extract_verbatim_quote(text: str) -> str:
+    def _extract_verbatim_quote(
+        text: str,
+        topic_or_claim: Optional[str] = None,
+    ) -> str:
         """Extrae la oración clave o hallazgo más representativo del texto literal del paper."""
         if not text:
             return ""
@@ -56,17 +71,25 @@ class ThesisConsensusAgent:
         if not sentences:
             return text[:300].strip()
 
-        result_keywords = [
-            "found", "results", "demonstrate", "show", "conclude", "indicated", "implemented",
-            "bottleneck", "ticket", "sla", "improve", "effective", "efficiency", "overload",
-            "support", "service", "itil", "itsm", "help desk"
-        ]
+        result_keywords: Tuple[str, ...] = (
+            "found", "results", "demonstrate", "show", "conclude", "indicated",
+            "evidence", "achieve", "outperform", "improve", "reduce", "increase",
+            "significant", "propose", "evaluate", "performance", "accuracy",
+            "effective", "efficiency", "implemented",
+        )
+
+        query_terms: Tuple[str, ...] = ()
+        if topic_or_claim:
+            stopwords = set(STOPWORDS_EN) | set(STOPWORDS_ES)
+            raw_tokens = re.findall(r"[a-z0-9áéíóúüñ]{3,}", topic_or_claim.lower())
+            query_terms = tuple(dict.fromkeys(tok for tok in raw_tokens if tok not in stopwords))
 
         scored: List[Tuple[int, str]] = []
         for s in sentences:
             s_lower = s.lower()
-            score = sum(1 for kw in result_keywords if kw in s_lower)
-            scored.append((score, s))
+            finding_score = sum(1 for kw in result_keywords if kw in s_lower)
+            query_score = sum(2 for term in query_terms if term in s_lower)
+            scored.append((finding_score + query_score, s))
 
         scored.sort(key=lambda x: x[0], reverse=True)
         return scored[0][1]
@@ -125,7 +148,7 @@ class ThesisConsensusAgent:
             if decision.is_relevant:
                 apa7 = build_apa7_citation(paper, language=self._language)
                 text_pool = paper.content_excerpt if paper.content_excerpt else paper.abstract
-                verbatim_quote = self._extract_verbatim_quote(text_pool)
+                verbatim_quote = self._extract_verbatim_quote(text_pool, topic_or_claim=topic_or_claim)
                 location = self._get_source_location(paper)
 
                 item = ThesisEvidenceItem(
@@ -159,10 +182,16 @@ class ThesisConsensusAgent:
         min_year: int = DEFAULT_MIN_PUBLICATION_YEAR,
         threshold: float = DEFAULT_RELEVANCE_THRESHOLD,
         topic_callback: Optional[Callable[[int, int, str], None]] = None,
+        project_name: Optional[str] = None,
     ) -> TopicResearchBatch:
         """
-        Procesa una lista de múltiples afirmaciones o preguntas de tesis de forma organizada.
+        Procesa una lista de múltiples afirmaciones o preguntas de investigación de forma organizada.
         """
+        resolved_project: Optional[str] = (
+            ThesisExporter.sanitize_project_name(project_name)
+            if project_name
+            else self._project_name
+        )
         conserved_dict: Dict[str, List[ThesisEvidenceItem]] = {}
         discarded_dict: Dict[str, List[PaperMetadata]] = {}
         syntheses_dict: Dict[str, MultiPaperSynthesis] = {}
@@ -191,4 +220,38 @@ class ThesisConsensusAgent:
             discarded_by_topic=discarded_dict,
             syntheses_by_topic=syntheses_dict,
             all_conserved_items=all_conserved,
+            project_name=resolved_project,
         )
+
+    def research_and_export(
+        self,
+        topics: List[str],
+        project: Optional[str] = None,
+        output_dir: Optional[str] = None,
+        base_output_dir: str = DEFAULT_OUTPUT_DIR,
+        limit_per_topic: int = DEFAULT_SEARCH_LIMIT,
+        min_year: int = DEFAULT_MIN_PUBLICATION_YEAR,
+        threshold: float = DEFAULT_RELEVANCE_THRESHOLD,
+        topic_callback: Optional[Callable[[int, int, str], None]] = None,
+    ) -> Tuple[TopicResearchBatch, Dict[str, str]]:
+        """Ejecuta investigación en lote y exporta resultados aislados en la carpeta del proyecto."""
+        effective_project = project if project is not None else self._project_name
+        target_dir = ThesisExporter.resolve_output_dir(
+            project=effective_project,
+            output_dir=output_dir,
+            base_output_dir=base_output_dir,
+        )
+        batch = self.research_batch(
+            topics=topics,
+            limit_per_topic=limit_per_topic,
+            min_year=min_year,
+            threshold=threshold,
+            topic_callback=topic_callback,
+            project_name=effective_project,
+        )
+        export_paths = ThesisExporter.export_batch_grouped_by_topic(
+            batch=batch,
+            base_output_dir=str(target_dir),
+            project_label=batch.project_name or target_dir.name,
+        )
+        return batch, export_paths

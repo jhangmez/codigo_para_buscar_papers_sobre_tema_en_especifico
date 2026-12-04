@@ -279,6 +279,279 @@ class TestThesisConsensus(unittest.TestCase):
         self.assertEqual(fallback.decision_engine, "typesafe_jev")
         self.assertEqual(fallback.threshold_applied, 0.80)
 
+    def test_project_name_sanitization(self) -> None:
+        """Verifica la sanitización segura de nombres de proyecto y rechazo de inválidos."""
+        from thesis_consensus.exporter import ThesisExporter
+
+        self.assertEqual(
+            ThesisExporter.sanitize_project_name("tesis_marco_teorico"),
+            "tesis_marco_teorico",
+        )
+        self.assertEqual(
+            ThesisExporter.sanitize_project_name("Preprocesador Datos"),
+            "preprocesador_datos",
+        )
+        self.assertEqual(
+            ThesisExporter.sanitize_project_name("Análisis de Señales!"),
+            "analisis_de_senales",
+        )
+        self.assertEqual(
+            ThesisExporter.sanitize_project_name("../escape"),
+            "escape",
+        )
+
+        with self.assertRaises(ValueError):
+            ThesisExporter.sanitize_project_name("...")
+        with self.assertRaises(ValueError):
+            ThesisExporter.sanitize_project_name("   ")
+
+    def test_resolve_output_dir_combinations(self) -> None:
+        """Verifica las 4 combinaciones de project y output_dir en resolve_output_dir."""
+        from pathlib import Path
+        from thesis_consensus.exporter import ThesisExporter
+
+        self.assertEqual(
+            ThesisExporter.resolve_output_dir(project="Preprocesador"),
+            Path("outputs") / "preprocesador",
+        )
+        self.assertEqual(
+            ThesisExporter.resolve_output_dir(output_dir="custom_out"),
+            Path("custom_out"),
+        )
+        self.assertEqual(
+            ThesisExporter.resolve_output_dir(project="Mi Proyecto", output_dir="custom_out"),
+            Path("custom_out") / "mi_proyecto",
+        )
+        self.assertEqual(
+            ThesisExporter.resolve_output_dir(),
+            Path("outputs") / "general",
+        )
+
+    def test_export_batch_isolated_by_project(self) -> None:
+        """Verifica que export_batch_grouped_by_topic aísle salidas por proyecto y liste proyectos."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from thesis_consensus.exporter import ThesisExporter
+        from thesis_consensus.models import ThesisEvidenceItem, TopicResearchBatch
+
+        paper = PaperMetadata(
+            paper_id="W55",
+            title="Signal Preprocessing for Sensor Streams",
+            authors=[Author(full_name="Ada Lovelace", family_name="Lovelace", given_name="Ada")],
+            year=2024,
+            venue="IEEE Sensors Journal",
+            doi="https://doi.org/10.1109/jsen.2024.0001",
+            abstract="Noise filtering improves downstream accuracy.",
+        )
+        dec = DecisionEvaluation(
+            is_relevant=True,
+            relevance_score=0.91,
+            threshold_applied=0.80,
+            evidence_type="survey_or_data",
+            quality_score=2.5,
+            verdict_reason="Alta afinidad",
+            decision_engine="typesafe_jev",
+        )
+        item = ThesisEvidenceItem(
+            paper=paper,
+            decision=dec,
+            apa7=build_apa7_citation(paper, language="es"),
+            exact_source_quote="Noise filtering improves downstream accuracy.",
+            source_location="Resumen Oficial Indexado",
+            content_excerpt="Noise filtering improves downstream accuracy.",
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            batch_pre = TopicResearchBatch(
+                topics=["Data preprocessing pipeline"],
+                conserved_by_topic={"Data preprocessing pipeline": [item]},
+                discarded_by_topic={"Data preprocessing pipeline": []},
+                syntheses_by_topic={},
+                all_conserved_items=[item],
+            )
+            batch_tes = TopicResearchBatch(
+                topics=["University help desk ITSM"],
+                conserved_by_topic={"University help desk ITSM": [item]},
+                discarded_by_topic={"University help desk ITSM": []},
+                syntheses_by_topic={},
+                all_conserved_items=[item],
+            )
+
+            paths_pre = ThesisExporter.export_batch_grouped_by_topic(
+                batch=batch_pre,
+                base_output_dir=tmpdir,
+                project="preprocesador",
+            )
+            paths_tes = ThesisExporter.export_batch_grouped_by_topic(
+                batch=batch_tes,
+                base_output_dir=tmpdir,
+                project="tesis_marco_teorico",
+            )
+
+            pre_dir = Path(paths_pre["tema_1"])
+            tes_dir = Path(paths_tes["tema_1"])
+
+            self.assertEqual(pre_dir.parent.name, "preprocesador")
+            self.assertEqual(tes_dir.parent.name, "tesis_marco_teorico")
+
+            for folder, expected_proj in ((pre_dir, "preprocesador"), (tes_dir, "tesis_marco_teorico")):
+                self.assertTrue((folder / "fundamentos_teoricos.md").is_file())
+                self.assertTrue((folder / "referencias.bib").is_file())
+                json_path = folder / "evidencia.json"
+                self.assertTrue(json_path.is_file())
+                payload = json.loads(json_path.read_text(encoding="utf-8"))
+                self.assertEqual(payload["proyecto"], expected_proj)
+
+            self.assertEqual(
+                ThesisExporter.list_projects(tmpdir),
+                ["preprocesador", "tesis_marco_teorico"],
+            )
+
+    def test_agent_verbatim_quote_adapts_to_topic(self) -> None:
+        """Verifica que _extract_verbatim_quote priorice hallazgos alineados al tema consultado."""
+        from thesis_consensus.agent import ThesisConsensusAgent
+
+        text = (
+            "Software modularity improves general maintainability across web applications. "
+            "In our benchmark, automated data preprocessors impute missing sensor values with 98.4% accuracy. "
+            "Future work will explore additional cloud deployment topologies."
+        )
+        quote = ThesisConsensusAgent._extract_verbatim_quote(
+            text,
+            topic_or_claim="How do data preprocessors handle missing sensor values?",
+        )
+        self.assertIn("missing sensor values", quote)
+
+    def test_agent_research_and_export_with_project(self) -> None:
+        """Verifica el flujo completo de ThesisConsensusAgent.research_and_export aislado por proyecto."""
+        import json
+        import tempfile
+        from pathlib import Path
+        from typing import List
+        from thesis_consensus.agent import ThesisConsensusAgent
+        from thesis_consensus.providers.base import BaseAcademicProvider
+
+        class StubProvider(BaseAcademicProvider):
+            @property
+            def name(self) -> str:
+                return "stub"
+
+            def search(
+                self,
+                query: str,
+                limit: int = 15,
+                min_year: int = 2012,
+            ) -> List[PaperMetadata]:
+                return [
+                    PaperMetadata(
+                        paper_id="W777",
+                        title="Data preprocessing pipelines for sensor telemetry evaluation",
+                        authors=[Author(full_name="Grace Hopper", family_name="Hopper", given_name="Grace")],
+                        year=2024,
+                        venue="Journal of Data Engineering",
+                        doi="https://doi.org/10.1109/jde.2024.0777",
+                        abstract="We evaluate data preprocessing pipelines for sensor telemetry datasets and metrics.",
+                        citation_count=20,
+                    )
+                ]
+
+        agent = ThesisConsensusAgent(
+            provider=StubProvider(),
+            decision_judge=HeuristicAcademicJudge(),
+            language="es",
+            project_name="preprocesador",
+        )
+
+        with tempfile.TemporaryDirectory() as tmpdir:
+            batch, export_paths = agent.research_and_export(
+                topics=["Data preprocessing pipelines for sensor telemetry"],
+                base_output_dir=tmpdir,
+                threshold=0.50,
+            )
+
+            self.assertEqual(batch.project_name, "preprocesador")
+            self.assertIn("tema_1", export_paths)
+            topic_dir = Path(export_paths["tema_1"])
+            self.assertEqual(topic_dir.parent.name, "preprocesador")
+
+            json_path = topic_dir / "evidencia.json"
+            self.assertTrue(json_path.is_file())
+            payload = json.loads(json_path.read_text(encoding="utf-8"))
+            self.assertEqual(payload["proyecto"], "preprocesador")
+            self.assertEqual(payload["resumen_evaluacion"]["papers_aprobados_conservados"], 1)
+
+    def test_typesafe_jev_domain_agnostic_criteria(self) -> None:
+        """Verifica que TypeSafeJevJudge use criterios agnósticos de dominio y parsee sin Any."""
+        from typing import Dict, List, Optional
+        from unittest.mock import patch
+        from thesis_consensus.decision.typesafe_jev import TypeSafeJevJudge
+
+        captured_bodies: List[Dict[str, object]] = []
+
+        class MockResponse:
+            status_code: int = 200
+            text: str = ""
+
+            def json(self) -> Dict[str, object]:
+                return {
+                    "answers": {
+                        "is_relevant": {"type": "noul", "noul": 0.91, "confidence": 0.95},
+                        "evidence_type": {
+                            "type": "choice",
+                            "choice": "survey_or_data",
+                            "confidence": 0.9,
+                            "probabilities": {"survey_or_data": 0.9},
+                        },
+                        "rigor_score": {
+                            "type": "score",
+                            "score": 2.4,
+                            "confidence": 0.9,
+                            "probabilities": {},
+                        },
+                    }
+                }
+
+        def fake_post(
+            self: object,
+            url: str,
+            headers: Optional[Dict[str, str]] = None,
+            json: Optional[Dict[str, object]] = None,
+        ) -> MockResponse:
+            if json is not None:
+                captured_bodies.append(json)
+            return MockResponse()
+
+        judge = TypeSafeJevJudge(api_key="test_key_abc")
+        paper = PaperMetadata(
+            paper_id="W888",
+            title="Streaming Telemetry Normalization Preprocessor",
+            abstract="Evaluates z-score normalization benchmarks on streaming telemetry.",
+            year=2024,
+        )
+
+        with patch("httpx.Client.post", new=fake_post):
+            result = judge.evaluate(
+                paper=paper,
+                topic_or_claim="How do data preprocessors normalize streaming telemetry?",
+                threshold=0.80,
+            )
+
+        self.assertTrue(result.is_relevant)
+        self.assertEqual(result.decision_engine, "typesafe_jev")
+        self.assertEqual(result.evidence_type, "survey_or_data")
+        self.assertEqual(len(captured_bodies), 1)
+
+        questions = captured_bodies[0]["questions"]
+        assert isinstance(questions, dict)
+        evidence_q = questions["evidence_type"]
+        assert isinstance(evidence_q, dict)
+        criteria = evidence_q["criteria"]
+        assert isinstance(criteria, dict)
+        criteria_text = " ".join(str(v).lower() for v in criteria.values())
+        self.assertNotIn("help desk", criteria_text)
+        self.assertNotIn("ticket volume", criteria_text)
+
 
 if __name__ == "__main__":
     unittest.main()

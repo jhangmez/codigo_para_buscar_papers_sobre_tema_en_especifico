@@ -139,3 +139,4 @@ class TopicResearchBatch(BaseModel):
     syntheses_by_topic: Dict[str, MultiPaperSynthesis] = Field(default_factory=dict)
     all_conserved_items: List[ThesisEvidenceItem]
     topic_sections: Dict[str, str] = Field(default_factory=dict)
+    project_name: Optional[str] = None

@@ -6,7 +6,7 @@ Ventana de contexto: 32K tokens.
 """
 
 import os
-from typing import Dict, Optional, Any
+from typing import Dict, Optional
 import httpx
 from thesis_consensus.models import (
     PaperMetadata,
@@ -123,15 +123,15 @@ class TypeSafeJevJudge(BaseDecisionJudge):
                 "type": "choice",
                 "instructions": "Which category best classifies the empirical or theoretical contribution of this research?",
                 "criteria": {
-                    "case_study": "Real-world university help desk, higher education campus, or institutional implementation case study",
-                    "survey_or_data": "Quantitative survey, ticket volume metrics, queue statistics, or bottleneck analysis",
-                    "theoretical": "Conceptual framework, ITIL/ITSM best practices, architecture, or literature review",
-                    "irrelevant": "Not relevant, unrelated field, or out of scope",
+                    "case_study": "Real-world implementation, experimental deployment, prototype, or applied case study directly related to the research question",
+                    "survey_or_data": "Quantitative evaluation, benchmarks, empirical dataset analysis, metrics, or systematic survey",
+                    "theoretical": "Conceptual framework, formal architecture, algorithmic methodology, standard, or literature review",
+                    "irrelevant": "Not relevant, unrelated field, or out of scope for the research question",
                 },
             },
             "rigor_score": {
                 "type": "score",
-                "instructions": "Rate the scholarly quality and suitability of this paper for an undergraduate thesis theoretical framework:",
+                "instructions": "Rate the scholarly quality and suitability of this paper for an academic or technical literature review:",
                 "criteria": [
                     "insufficient quality or non-scholarly",
                     "acceptable background reference",
@@ -153,8 +153,10 @@ class TypeSafeJevJudge(BaseDecisionJudge):
                 if resp.status_code != 200:
                     return self._fallback_error_evaluation(f"HTTP {resp.status_code}: {resp.text[:120]}", threshold)
 
-                data: Dict[str, Any] = resp.json()
-                answers_dict = data.get("answers")
+                raw_data: object = resp.json()
+                if not isinstance(raw_data, dict):
+                    return self._fallback_error_evaluation("Respuesta JSON inválida", threshold)
+                answers_dict = raw_data.get("answers")
                 if not isinstance(answers_dict, dict):
                     return self._fallback_error_evaluation("Respuesta sin campo 'answers'", threshold)
 
@@ -201,7 +203,7 @@ class TypeSafeJevJudge(BaseDecisionJudge):
                     "umbral_exigido": f"{threshold:.0%}",
                     "tipologia_clasificada": evidence_choice,
                     "rigor_metodologico": f"{rigor_score:.2f}/3.0",
-                    "decision": "Conservar para Marco Teórico" if is_conserved else "Descartar",
+                    "decision": "Conservar" if is_conserved else "Descartar",
                 }
 
                 reason = (

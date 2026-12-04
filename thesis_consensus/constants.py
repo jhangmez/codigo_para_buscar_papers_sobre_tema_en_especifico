@@ -65,9 +65,10 @@ DEFAULT_SEARCH_LIMIT: int = 15
 DEFAULT_MIN_PUBLICATION_YEAR: int = 2015
 
 # ==============================================================================
-# ARCHIVOS Y RUTAS POR DEFECTO (Organización en carpetas)
+# ARCHIVOS Y RUTAS POR DEFECTO (Organización en carpetas por proyecto)
 # ==============================================================================
 DEFAULT_OUTPUT_DIR: str = "outputs"
+DEFAULT_PROJECT_NAME: str = "general"
 DEFAULT_OUTPUT_MD: str = "outputs/fundamentos_teoricos_tesis.md"
 DEFAULT_OUTPUT_BIB: str = "outputs/referencias_tesis.bib"
 DEFAULT_OUTPUT_JSON: str = "outputs/evidencia_academica.json"
@@ -76,9 +77,9 @@ DEFAULT_OUTPUT_JSON: str = "outputs/evidencia_academica.json"
 # ETIQUETAS DESCRIPTIVAS EN ESPAÑOL PARA EL MARCO TEÓRICO
 # ==============================================================================
 EVIDENCE_TYPE_NAMES: Dict[str, str] = {
-    "case_study": "Estudio de Caso Real (Universidad / Mesa de Ayuda)",
-    "survey_or_data": "Estudio Cuantitativo (Datos de Tickets / Métricas)",
-    "theoretical": "Marco Teórico / Conceptual (Normas y Mejores Prácticas)",
+    "case_study": "Estudio de Caso / Implementación Aplicada",
+    "survey_or_data": "Estudio Cuantitativo / Benchmarks y Métricas",
+    "theoretical": "Marco Teórico / Arquitectura y Revisión de Literatura",
     "irrelevant": "No Relevante / Fuera de foco",
 }
 

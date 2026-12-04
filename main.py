@@ -2,7 +2,8 @@
 """
 Punto de entrada principal para Thesis Consensus.
 Uso rápido:
-    python main.py --topic "How is IT Service Management (ITSM) or ITIL implemented in higher education institutions and university help desks?"
+    python main.py --project mi_proyecto --topic "How is IT Service Management (ITSM) or ITIL implemented in higher education institutions and university help desks?"
+    python main.py --list-projects
     python main.py --interactive
 """
 

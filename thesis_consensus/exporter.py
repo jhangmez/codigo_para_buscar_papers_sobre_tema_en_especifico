@@ -7,6 +7,7 @@ archivos BibTeX deduplicados y JSON estructurado.
 import json
 import re
 import shutil
+import unicodedata
 from pathlib import Path
 from typing import List, Set, Dict, Optional
 from thesis_consensus.models import (
@@ -15,7 +16,12 @@ from thesis_consensus.models import (
     MultiPaperSynthesis,
     TopicResearchBatch,
 )
-from thesis_consensus.constants import EVIDENCE_TYPE_NAMES, DECISION_ENGINE_NAMES
+from thesis_consensus.constants import (
+    DEFAULT_OUTPUT_DIR,
+    DEFAULT_PROJECT_NAME,
+    EVIDENCE_TYPE_NAMES,
+    DECISION_ENGINE_NAMES,
+)
 
 
 class ThesisExporter:
@@ -26,6 +32,45 @@ class ThesisExporter:
         """Genera un slug compatible con anclas de Markdown."""
         clean = re.sub(r"[^\w\s-]", "", text.lower())
         return re.sub(r"[\s_-]+", "-", clean).strip("-")
+
+    @classmethod
+    def sanitize_project_name(cls, project_name: str) -> str:
+        """Normaliza y valida el nombre de proyecto para evitar path traversal y caracteres inválidos."""
+        normalized = unicodedata.normalize("NFKD", project_name).encode("ascii", "ignore").decode("ascii")
+        lowered = normalized.lower()
+        replaced = re.sub(r"[^a-z0-9_-]+", "_", lowered)
+        collapsed = re.sub(r"_+", "_", replaced).strip("_-")
+        if not collapsed:
+            raise ValueError(f"Nombre de proyecto inválido: '{project_name}'")
+        return collapsed
+
+    @classmethod
+    def resolve_output_dir(
+        cls,
+        project: Optional[str] = None,
+        output_dir: Optional[str] = None,
+        base_output_dir: str = DEFAULT_OUTPUT_DIR,
+    ) -> Path:
+        """Resuelve la carpeta final del proyecto según project y output_dir."""
+        if output_dir and project:
+            return Path(output_dir) / cls.sanitize_project_name(project)
+        if output_dir:
+            return Path(output_dir)
+        if project:
+            return Path(base_output_dir) / cls.sanitize_project_name(project)
+        return Path(base_output_dir) / DEFAULT_PROJECT_NAME
+
+    @classmethod
+    def list_projects(cls, base_output_dir: str = DEFAULT_OUTPUT_DIR) -> List[str]:
+        """Retorna los nombres de proyectos existentes dentro de la carpeta base de salidas."""
+        base_path = Path(base_output_dir)
+        if not base_path.exists() or not base_path.is_dir():
+            return []
+        return sorted(
+            p.name
+            for p in base_path.iterdir()
+            if p.is_dir() and not p.name.startswith(".")
+        )
 
     @classmethod
     def to_batch_markdown(
@@ -236,6 +281,7 @@ class ThesisExporter:
         discarded: List[PaperMetadata],
         output_filepath: str,
         section_title: Optional[str] = None,
+        project_name: Optional[str] = None,
     ) -> str:
         """
         Exporta los datos estructurados en un formato JSON listo para ser consumido
@@ -246,7 +292,8 @@ class ThesisExporter:
 
         min_threshold = conserved[0].decision.threshold_applied if conserved else 0.80
 
-        data = {
+        data: Dict[str, object] = {
+            **({"proyecto": project_name} if project_name else {}),
             "tema_investigacion": topic,
             "seccion_tesis": section_title or topic,
             "resumen_evaluacion": {
@@ -314,14 +361,22 @@ class ThesisExporter:
     def export_batch_grouped_by_topic(
         cls,
         batch: TopicResearchBatch,
-        base_output_dir: str = "outputs",
+        base_output_dir: str = DEFAULT_OUTPUT_DIR,
+        project: Optional[str] = None,
+        project_label: Optional[str] = None,
     ) -> Dict[str, str]:
         """
         Organiza y exporta todos los resultados ordenados exclusivamente en subcarpetas temáticas limpias.
-        Sin prefijos numéricos (como tema_01), sin reporte general consolidado redundante,
-        y asegurando que cada tema tenga su evidencia.json, referencias.bib y fundamentos_teoricos.md.
+        Cuando se especifica `project`, aísla las salidas dentro de `<base_output_dir>/<proyecto>/`.
         """
-        base_dir = Path(base_output_dir)
+        if project is not None:
+            sanitized = cls.sanitize_project_name(project)
+            base_dir = Path(base_output_dir) / sanitized
+            effective_label: Optional[str] = project_label or sanitized
+        else:
+            base_dir = Path(base_output_dir)
+            effective_label = project_label or batch.project_name
+
         base_dir.mkdir(parents=True, exist_ok=True)
         created_paths: Dict[str, str] = {}
 
@@ -351,7 +406,14 @@ class ThesisExporter:
 
             cls.to_batch_markdown(single_batch, topic_md)
             cls.to_batch_bibtex(single_batch, topic_bib)
-            cls.to_topic_json(topic, conserved, discarded, topic_json, section_title=sec_title)
+            cls.to_topic_json(
+                topic,
+                conserved,
+                discarded,
+                topic_json,
+                section_title=sec_title,
+                project_name=effective_label,
+            )
 
             created_paths[f"tema_{idx}"] = str(topic_dir.resolve())
 

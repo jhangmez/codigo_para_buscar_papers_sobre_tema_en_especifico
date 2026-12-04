@@ -24,6 +24,7 @@ from thesis_consensus.constants import (
     DEFAULT_SEARCH_LIMIT,
     DEFAULT_MIN_PUBLICATION_YEAR,
     DEFAULT_OUTPUT_DIR,
+    DEFAULT_PROJECT_NAME,
     DEFAULT_OUTPUT_MD,
     DEFAULT_OUTPUT_BIB,
     EVIDENCE_TYPE_NAMES,
@@ -32,14 +33,24 @@ from thesis_consensus.constants import (
 console = Console()
 
 
-def display_welcome_banner(threshold: float, language: str) -> None:
+def display_welcome_banner(
+    threshold: float,
+    language: str,
+    output_dir: Optional[str] = None,
+) -> None:
     """Muestra el encabezado del asistente de investigación."""
+    project_line = (
+        f"\n[cyan]• Carpeta de salida del proyecto:[/cyan] [bold white]{output_dir}[/bold white]"
+        if output_dir
+        else ""
+    )
     console.print(
         Panel.fit(
             "[bold cyan]🎓 THESIS CONSENSUS (Buscador y Evaluador de Literatura para Tesis)[/bold cyan]\n"
             f"[green]• Idioma configurado:[/green] [bold white]{language.upper()} (Español Académico)[/bold white]\n"
             f"[yellow]• Umbral de corte del Modelo de Decisión:[/yellow] [bold red]{threshold:.0%}[/bold red] (Alta exigencia para tesis)\n"
-            "[magenta]• Extracción de evidencias académicas arbitradas y citas oficiales APA 7ma Edición[/magenta]",
+            "[magenta]• Extracción de evidencias académicas arbitradas y citas oficiales APA 7ma Edición[/magenta]"
+            f"{project_line}",
             border_style="cyan",
         )
     )
@@ -54,10 +65,26 @@ def process_topics_batch(
     language: str = DEFAULT_LANGUAGE,
     out_md: str = DEFAULT_OUTPUT_MD,
     out_bib: str = DEFAULT_OUTPUT_BIB,
+    project: Optional[str] = None,
+    output_dir: Optional[str] = None,
 ) -> TopicResearchBatch:
-    """Procesa un conjunto de preguntas o afirmaciones de forma estructurada."""
+    """Procesa un conjunto de preguntas o afirmaciones de forma estructurada y aislada por proyecto."""
+    target_dir = ThesisExporter.resolve_output_dir(project=project, output_dir=output_dir)
+    project_label = (
+        ThesisExporter.sanitize_project_name(project)
+        if project
+        else (target_dir.name if output_dir else DEFAULT_PROJECT_NAME)
+    )
+
     judge = create_decision_judge(preferred_engine=engine)
     agent = ThesisConsensusAgent(decision_judge=judge, language=language)
+
+    console.print(f"[bold]📁 Carpeta de salida del proyecto:[/bold] [cyan]{target_dir}[/cyan]")
+    if not project and not output_dir:
+        console.print(
+            f"[yellow]ℹ No especificó --project; guardando en '{target_dir}'. "
+            "Use --project <nombre> para separar proyectos distintos.[/yellow]"
+        )
 
     console.print(f"[bold]⚙️ Motor de Decisión activo:[/bold] [yellow]{judge.engine_name}[/yellow]")
     if judge.engine_name == "typesafe_jev":
@@ -85,6 +112,7 @@ def process_topics_batch(
             min_year=min_year,
             threshold=threshold,
             topic_callback=topic_progress_callback,
+            project_name=project_label,
         )
 
     # Imprimir resumen ordenado por cada tema
@@ -137,10 +165,11 @@ def process_topics_batch(
         console.print(table)
         console.print(f"[bold]Balance:[/bold] [green]{len(conserved)} conservados[/green] | [red]{len(discarded)} descartados[/red]")
 
-        # 2. Exportar resultados estructurados agrupados por cada pregunta
+        # 2. Exportar resultados estructurados agrupados por cada pregunta dentro del proyecto
     export_paths = ThesisExporter.export_batch_grouped_by_topic(
         batch=batch,
-        base_output_dir=DEFAULT_OUTPUT_DIR,
+        base_output_dir=str(target_dir),
+        project_label=project_label,
     )
 
     console.print("\n" + "#" * 80)
@@ -159,8 +188,29 @@ def process_topics_batch(
 
 
 def interactive_menu() -> None:
-    """Menú interactivo con soporte para múltiples preguntas."""
+    """Menú interactivo con soporte para múltiples preguntas y aislamiento por proyecto."""
     display_welcome_banner(DEFAULT_RELEVANCE_THRESHOLD, DEFAULT_LANGUAGE)
+
+    existing_projects = ThesisExporter.list_projects()
+    if existing_projects:
+        console.print(
+            "[bold cyan]📁 Proyectos existentes en outputs/:[/bold cyan] "
+            + ", ".join(f"[white]{p}[/white]" for p in existing_projects)
+        )
+
+    selected_project: Optional[str] = None
+    while True:
+        raw_project = console.input(
+            f"[bold green]Nombre del proyecto (carpeta dentro de outputs/, Enter para '{DEFAULT_PROJECT_NAME}'): [/bold green]"
+        ).strip()
+        if not raw_project:
+            selected_project = DEFAULT_PROJECT_NAME
+            break
+        try:
+            selected_project = ThesisExporter.sanitize_project_name(raw_project)
+            break
+        except ValueError as exc:
+            console.print(f"[red]{exc}. Intente con letras, números, '-' o '_'.[/red]")
 
     predefined_topics = [
         "How is IT Service Management (ITSM) or ITIL implemented in higher education institutions and university help desks?",
@@ -168,7 +218,7 @@ def interactive_menu() -> None:
         "Impact of ITIL incident management and service level agreements (SLAs) on academic IT satisfaction",
     ]
 
-    console.print("[bold yellow]Seleccione una modalidad de trabajo:[/bold yellow]")
+    console.print("\n[bold yellow]Seleccione una modalidad de trabajo:[/bold yellow]")
     console.print("  [cyan][1][/cyan] Evaluar preguntas precargadas de tesis en lote (Batch)")
     console.print("  [cyan][2][/cyan] Ingresar múltiples preguntas personalizadas juntas")
     console.print("  [cyan][3][/cyan] Cargar preguntas desde un archivo de texto")
@@ -208,7 +258,29 @@ def interactive_menu() -> None:
         topics=topics_to_process,
         threshold=threshold,
         language=DEFAULT_LANGUAGE,
+        project=selected_project,
     )
+
+
+def _print_existing_projects() -> None:
+    """Muestra los proyectos registrados dentro de outputs/ y su número de temas."""
+    projects = ThesisExporter.list_projects()
+    if not projects:
+        console.print("[yellow]No hay proyectos registrados todavía en outputs/.[/yellow]")
+        return
+
+    table = Table(title="📁 Proyectos existentes en outputs/", border_style="cyan")
+    table.add_column("Proyecto", style="bold cyan")
+    table.add_column("Temas (tema_*)", justify="center")
+    table.add_column("Ruta", style="dim")
+
+    base_dir = Path(DEFAULT_OUTPUT_DIR)
+    for proj in projects:
+        proj_dir = base_dir / proj
+        topic_count = sum(1 for d in proj_dir.iterdir() if d.is_dir() and d.name.startswith("tema_"))
+        table.add_row(proj, str(topic_count), str(proj_dir))
+
+    console.print(table)
 
 
 def main() -> None:
@@ -218,6 +290,25 @@ def main() -> None:
     )
     parser.add_argument("--topic", "-t", type=str, nargs="+", help="Uno o más temas / preguntas de tesis")
     parser.add_argument("--file", "-f", type=str, help="Archivo .txt con temas (uno por línea)")
+    parser.add_argument(
+        "--project",
+        "-p",
+        type=str,
+        default=None,
+        help="Nombre del proyecto para aislar resultados en outputs/<proyecto>/ (default: general)",
+    )
+    parser.add_argument(
+        "--output-dir",
+        "-d",
+        type=str,
+        default=None,
+        help="Directorio base personalizado para guardar resultados (opcional)",
+    )
+    parser.add_argument(
+        "--list-projects",
+        action="store_true",
+        help="Lista las carpetas de proyectos existentes en outputs/ y sale",
+    )
     parser.add_argument("--limit", "-l", type=int, default=DEFAULT_SEARCH_LIMIT, help="Papers por tema (default: 15)")
     parser.add_argument("--min-year", "-y", type=int, default=DEFAULT_MIN_PUBLICATION_YEAR, help="Año mínimo de publicación")
     parser.add_argument(
@@ -234,6 +325,17 @@ def main() -> None:
     parser.add_argument("--interactive", "-i", action="store_true", help="Lanzar en modo interactivo")
 
     args = parser.parse_args()
+
+    if args.list_projects:
+        _print_existing_projects()
+        return
+
+    if args.project is not None:
+        try:
+            ThesisExporter.sanitize_project_name(args.project)
+        except ValueError as exc:
+            console.print(f"[bold red]Error: {exc}[/bold red]")
+            sys.exit(1)
 
     if args.interactive or (len(sys.argv) == 1 and not args.topic and not args.file):
         interactive_menu()
@@ -253,7 +355,11 @@ def main() -> None:
             parser.print_help()
             return
 
-        display_welcome_banner(args.threshold, args.lang)
+        target_dir = ThesisExporter.resolve_output_dir(
+            project=args.project,
+            output_dir=args.output_dir,
+        )
+        display_welcome_banner(args.threshold, args.lang, output_dir=str(target_dir))
         process_topics_batch(
             topics=topics,
             limit=args.limit,
@@ -263,6 +369,8 @@ def main() -> None:
             language=args.lang,
             out_md=args.out_md,
             out_bib=args.out_bib,
+            project=args.project,
+            output_dir=args.output_dir,
         )
 
 

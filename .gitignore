@@ -27,9 +27,12 @@ Thumbs.db
 .vscode/
 .idea/
 
-# Salidas de investigación: conservar únicamente las 2 carpetas de evidencia temáticas
+# Salidas de investigación organizadas por proyecto (outputs/<proyecto>/tema_<slug>/)
 outputs/*
-!outputs/tema_how-is-it-service-management-itsm-or-itil-imp/
-!outputs/tema_how-is-it-service-management-itsm-or-itil-imp/**
-!outputs/tema_what-are-the-challenges-ticket-volume-overloa/
-!outputs/tema_what-are-the-challenges-ticket-volume-overloa/**
+!outputs/tesis_marco_teorico/
+outputs/tesis_marco_teorico/*
+!outputs/tesis_marco_teorico/queries.json
+!outputs/tesis_marco_teorico/tema_how-is-it-service-management-itsm-or-itil-imp/
+!outputs/tesis_marco_teorico/tema_how-is-it-service-management-itsm-or-itil-imp/**
+!outputs/tesis_marco_teorico/tema_what-are-the-challenges-ticket-volume-overloa/
+!outputs/tesis_marco_teorico/tema_what-are-the-challenges-ticket-volume-overloa/**
